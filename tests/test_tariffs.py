@@ -33,9 +33,9 @@ def test_standard_prices(when, expected):
 
 
 def test_products_and_extra():
-    assert PricePlan("400F").price(at(2026, 1, 15)) == pytest.approx(0.2593)
-    assert PricePlan("400WP").price(at(2026, 7, 15)) == pytest.approx(0.2015)
-    plan = PricePlan.from_options({"tariff": "400ST", "extra_rp_per_kwh": 1.5})
+    assert PricePlan("400f").price(at(2026, 1, 15)) == pytest.approx(0.2593)
+    assert PricePlan("400wp").price(at(2026, 7, 15)) == pytest.approx(0.2015)
+    plan = PricePlan.from_options({"tariff": "400st", "extra_rp_per_kwh": 1.5})
     assert plan.price(at(2026, 7, 15)) == pytest.approx(0.2327)
 
 

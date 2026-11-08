@@ -82,9 +82,9 @@
   "selector": {
     "tariff": {
       "options": {
-        "400ST": "EKZ Netz 400ST (Standard)",
-        "400F": "EKZ Netz 400F (Flexibilität durch EKZ gesteuert)",
-        "400WP": "EKZ Netz 400WP (Wärmepumpe)",
+        "400st": "EKZ Netz 400ST (Standard)",
+        "400f": "EKZ Netz 400F (Flexibilität durch EKZ gesteuert)",
+        "400wp": "EKZ Netz 400WP (Wärmepumpe)",
         "custom": "Eigene Sommer-/Winterpreise"
       }
     }

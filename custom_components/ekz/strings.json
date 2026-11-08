@@ -82,9 +82,9 @@
   "selector": {
     "tariff": {
       "options": {
-        "400ST": "EKZ Netz 400ST (standard)",
-        "400F": "EKZ Netz 400F (flexibility controlled by EKZ)",
-        "400WP": "EKZ Netz 400WP (heat pump)",
+        "400st": "EKZ Netz 400ST (standard)",
+        "400f": "EKZ Netz 400F (flexibility controlled by EKZ)",
+        "400wp": "EKZ Netz 400WP (heat pump)",
         "custom": "Custom summer/winter prices"
       }
     }

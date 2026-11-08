@@ -136,7 +136,7 @@ async def test_options_flow(hass: HomeAssistant):
     assert result["errors"] == {"base": "custom_prices_required"}
 
     result = await hass.config_entries.options.async_configure(
-        result["flow_id"], {"tariff": "400F", "extra_rp_per_kwh": 1.2}
+        result["flow_id"], {"tariff": "400f", "extra_rp_per_kwh": 1.2}
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert entry.options == {"tariff": "400F", "extra_rp_per_kwh": 1.2}
+    assert entry.options == {"tariff": "400f", "extra_rp_per_kwh": 1.2}

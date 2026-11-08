@@ -19,8 +19,8 @@ from typing import Any
 from .const import CONF_EXTRA_RP, CONF_SUMMER_PRICE, CONF_TARIFF, CONF_WINTER_PRICE, EKZ_TZ
 
 PRODUCT_CUSTOM = "custom"
-PRODUCTS = ("400ST", "400F", "400WP")
-DEFAULT_PRODUCT = "400ST"
+PRODUCTS = ("400st", "400f", "400wp")
+DEFAULT_PRODUCT = "400st"
 
 
 @dataclass(frozen=True)
@@ -41,19 +41,19 @@ class Seasonal:
 
 TARIFFS: dict[int, dict[str, HighLow | Seasonal]] = {
     2025: {
-        "400ST": HighLow(28.64, 27.34),
-        "400F": HighLow(28.15, 26.85),
-        "400WP": HighLow(27.01, 25.72),
+        "400st": HighLow(28.64, 27.34),
+        "400f": HighLow(28.15, 26.85),
+        "400wp": HighLow(27.01, 25.72),
     },
     2026: {
-        "400ST": Seasonal(26.42, 21.77),
-        "400F": Seasonal(25.93, 21.28),
-        "400WP": Seasonal(24.80, 20.15),
+        "400st": Seasonal(26.42, 21.77),
+        "400f": Seasonal(25.93, 21.28),
+        "400wp": Seasonal(24.80, 20.15),
     },
     2027: {
-        "400ST": Seasonal(25.74, 21.20),
-        "400F": Seasonal(25.26, 20.72),
-        "400WP": Seasonal(24.28, 19.74),
+        "400st": Seasonal(25.74, 21.20),
+        "400f": Seasonal(25.26, 20.72),
+        "400wp": Seasonal(24.28, 19.74),
     },
 }
 FIRST_YEAR = min(TARIFFS)

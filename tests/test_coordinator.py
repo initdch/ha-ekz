@@ -160,7 +160,7 @@ async def test_initial_import_and_refetch(
     )
     price = hass.states.get("sensor.ekz_100001_current_price")
     assert float(price.state) == pytest.approx(0.2642)
-    assert price.attributes["tariff"] == "400ST"
+    assert price.attributes["tariff"] == "400st"
 
     # Next poll: EKZ corrected an older value and delivered more data.
     fake.overrides[local(2026, 11, 6, 10)] = 1.1
