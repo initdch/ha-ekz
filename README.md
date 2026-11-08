@@ -11,8 +11,12 @@ as the myEKZ web app (see [docs/ekz-api.md](docs/ekz-api.md)). Login flow based 
 - External statistic `ekz:consumption_<installation>` (kWh, hourly): the 15-minute values
   summed per hour (HA statistics are hourly). The whole available history is imported on
   first setup.
+- External statistic `ekz:cost_<installation>` (CHF, hourly): consumption × EKZ price for that
+  hour (see [Costs](#costs)).
 - Sensor **Data available until**: end of the newest 15-minute value EKZ has delivered.
-- Sensor **Last full day consumption**: kWh of the newest complete day (attribute `date`).
+- Sensor **Last full day consumption** / **Last full day cost**: kWh and CHF of the newest
+  complete day (attribute `date`).
+- Sensor **Current price**: CHF/kWh applying right now.
 
 EKZ publishes data with a delay of roughly a day, so this is not live consumption. The
 integration polls every 3 hours and re-imports the last 3 days each time to pick up
@@ -33,8 +37,32 @@ Then *Settings → Devices & services → Add integration → EKZ*, log in, pick
 
 ## Energy dashboard
 *Settings → Dashboards → Energy → Grid consumption → Add consumption* and choose
-**EKZ consumption &lt;installation&gt;**. For costs you can add a fixed price or an entity with
-the current (seasonal) price.
+**EKZ consumption &lt;installation&gt;**. For costs choose *Use an entity tracking the total costs*
+and pick **EKZ cost &lt;installation&gt;**.
+
+(*Use an entity with current price* does not work here: HA only applies it to new readings, not
+to imported history.)
+
+## Costs
+Prices are EKZ's published totals for private customers (incl. energy, grid, Swissgrid
+surcharges, federal levies and 8.1 % VAT), built in for 2025–2027:
+
+| Rp./kWh | 2025 HT / NT¹ | 2026 winter / summer² | 2027 winter / summer² |
+|---|---|---|---|
+| EKZ Netz 400ST (standard) | 28.64 / 27.34 | 26.42 / 21.77 | 25.74 / 21.20 |
+| EKZ Netz 400F (flexibility) | 28.15 / 26.85 | 25.93 / 21.28 | 25.26 / 20.72 |
+| EKZ Netz 400WP (heat pump) | 27.01 / 25.72 | 24.80 / 20.15 | 24.28 / 19.74 |
+
+¹ HT Monday–Friday 07:00–20:00, NT otherwise. ² Winter = Jan–Mar + Oct–Dec, summer = Apr–Sep.
+
+Configure under *Settings → Devices & services → EKZ → Configure*:
+- **Grid product** (400ST is the default) or **custom** winter/summer prices.
+- **Extra charge** in Rp./kWh, e.g. your municipality's fees ("Abgaben an Gemeinwesen" on your
+  bill), which differ per municipality and are not included above.
+
+Saving recalculates the entire cost history. Not included: monthly base and metering fees.
+Years after the table use the newest known prices until the integration is updated (the
+*Current price* sensor shows `from_price_table: false` then); use custom prices meanwhile.
 
 ## Limitations
 - Gaps in EKZ's data stay gaps. If EKZ fills a gap older than 3 days later on, it isn't

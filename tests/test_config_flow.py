@@ -122,3 +122,21 @@ async def test_reauth(hass: HomeAssistant, client):
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "reauth_successful"
     assert entry.data[CONF_PASSWORD] == "new"
+
+
+async def test_options_flow(hass: HomeAssistant):
+    entry = MockConfigEntry(domain=DOMAIN, unique_id="100001", data={})
+    entry.add_to_hass(hass)
+
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    assert result["step_id"] == "init"
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"tariff": "custom", "winter_price": 30.0}
+    )
+    assert result["errors"] == {"base": "custom_prices_required"}
+
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"tariff": "400F", "extra_rp_per_kwh": 1.2}
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert entry.options == {"tariff": "400F", "extra_rp_per_kwh": 1.2}

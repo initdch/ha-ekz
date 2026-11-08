@@ -7,20 +7,39 @@ from collections.abc import Mapping
 from typing import Any
 
 import voluptuous as vol
-from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
+from homeassistant.config_entries import (
+    ConfigEntry,
+    ConfigFlow,
+    ConfigFlowResult,
+    OptionsFlowWithReload,
+)
 from homeassistant.const import CONF_PASSWORD, CONF_USERNAME
+from homeassistant.core import callback
 from homeassistant.helpers.aiohttp_client import async_create_clientsession
 from homeassistant.helpers.selector import (
+    NumberSelector,
+    NumberSelectorConfig,
+    NumberSelectorMode,
     SelectOptionDict,
     SelectSelector,
     SelectSelectorConfig,
+    SelectSelectorMode,
     TextSelector,
     TextSelectorConfig,
     TextSelectorType,
 )
 
 from .api import EkzAuthError, EkzClient, EkzConnectionError, EkzTwoFactorError, Installation
-from .const import CONF_INSTALLATION_ID, CONF_TOTP_SECRET, DOMAIN
+from .const import (
+    CONF_EXTRA_RP,
+    CONF_INSTALLATION_ID,
+    CONF_SUMMER_PRICE,
+    CONF_TARIFF,
+    CONF_TOTP_SECRET,
+    CONF_WINTER_PRICE,
+    DOMAIN,
+)
+from .tariffs import DEFAULT_PRODUCT, PRODUCT_CUSTOM, PRODUCTS
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -31,6 +50,12 @@ class EkzConfigFlow(ConfigFlow, domain=DOMAIN):
     """Handle a config flow for EKZ."""
 
     VERSION = 1
+
+    @staticmethod
+    @callback
+    def async_get_options_flow(config_entry: ConfigEntry) -> EkzOptionsFlow:
+        """Price options."""
+        return EkzOptionsFlow()
 
     def __init__(self) -> None:
         self._credentials: dict[str, Any] = {}
@@ -131,5 +156,47 @@ class EkzConfigFlow(ConfigFlow, domain=DOMAIN):
                 }
             ),
             description_placeholders={"username": entry.data[CONF_USERNAME]},
+            errors=errors,
+        )
+
+
+_RP = NumberSelector(
+    NumberSelectorConfig(
+        min=0, max=200, step=0.01, mode=NumberSelectorMode.BOX, unit_of_measurement="Rp./kWh"
+    )
+)
+
+
+class EkzOptionsFlow(OptionsFlowWithReload):
+    """Choose the tariff used for the cost statistic. Saving recomputes all costs."""
+
+    async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            if user_input[CONF_TARIFF] == PRODUCT_CUSTOM and not (
+                user_input.get(CONF_WINTER_PRICE) and user_input.get(CONF_SUMMER_PRICE)
+            ):
+                errors["base"] = "custom_prices_required"
+            else:
+                return self.async_create_entry(data=user_input)
+        schema = vol.Schema(
+            {
+                vol.Required(CONF_TARIFF, default=DEFAULT_PRODUCT): SelectSelector(
+                    SelectSelectorConfig(
+                        options=[*PRODUCTS, PRODUCT_CUSTOM],
+                        translation_key="tariff",
+                        mode=SelectSelectorMode.LIST,
+                    )
+                ),
+                vol.Optional(CONF_EXTRA_RP, default=0.0): _RP,
+                vol.Optional(CONF_WINTER_PRICE): _RP,
+                vol.Optional(CONF_SUMMER_PRICE): _RP,
+            }
+        )
+        return self.async_show_form(
+            step_id="init",
+            data_schema=self.add_suggested_values_to_schema(
+                schema, user_input or self.config_entry.options
+            ),
             errors=errors,
         )

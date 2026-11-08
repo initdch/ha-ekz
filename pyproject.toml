@@ -1,6 +1,6 @@
 [project]
 name = "ha-ekz"
-version = "0.1.0"
+version = "0.2.0"
 description = "Home Assistant custom integration for EKZ smart meter data"
 requires-python = ">=3.13"
 

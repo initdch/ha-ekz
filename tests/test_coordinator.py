@@ -19,8 +19,10 @@ from pytest_homeassistant_custom_component.components.recorder.common import (
 
 from custom_components.ekz.api import EkzAuthError
 from custom_components.ekz.const import CONF_INSTALLATION_ID, DOMAIN, EKZ_TZ
+from custom_components.ekz.tariffs import PricePlan
 
 STAT_ID = "ekz:consumption_100001"
+COST_ID = "ekz:cost_100001"
 
 
 def local(y, m, d, hh=0, mm=0) -> datetime:
@@ -66,7 +68,7 @@ class FakeClient:
         return {"series": None, "seriesHt": {"values": ht}, "seriesNt": {"values": nt}}
 
 
-async def _stats(hass: HomeAssistant) -> list[dict[str, Any]]:
+async def _stats(hass: HomeAssistant, stat_id: str = STAT_ID) -> list[dict[str, Any]]:
     from homeassistant.components.recorder import get_instance
 
     rows = await get_instance(hass).async_add_executor_job(
@@ -74,12 +76,24 @@ async def _stats(hass: HomeAssistant) -> list[dict[str, Any]]:
         hass,
         datetime(2020, 1, 1, tzinfo=UTC),
         None,
-        {STAT_ID},
+        {stat_id},
         "hour",
         None,
         {"state", "sum"},
     )
-    return rows.get(STAT_ID, [])
+    return rows.get(stat_id, [])
+
+
+async def _assert_costs(hass: HomeAssistant, plan: PricePlan) -> list[dict[str, Any]]:
+    """Cost rows mirror consumption rows: same hours, kWh x price, consistent sums."""
+    kwh = await _stats(hass)
+    cost = await _stats(hass, COST_ID)
+    assert [r["start"] for r in cost] == [r["start"] for r in kwh]
+    for k, c in zip(kwh, cost, strict=True):
+        price = plan.price(datetime.fromtimestamp(k["start"], UTC))
+        assert c["state"] == pytest.approx(k["state"] * price, abs=1e-6)
+    _assert_consistent(cost)
+    return cost
 
 
 def _assert_consistent(rows: list[dict[str, Any]]) -> None:
@@ -135,6 +149,19 @@ async def test_initial_import_and_refetch(
     assert float(day.state) == pytest.approx(9.6)
     assert day.attributes["date"] == "2026-11-06"
 
+    # Costs: default plan 400ST -> Sep (summer) 21.77 Rp, Oct/Nov (winter) 26.42 Rp.
+    cost = await _assert_costs(hass, PricePlan())
+    first_cost = cost[0]
+    assert first_cost["state"] == pytest.approx(0.4 * 0.2177)
+    oct_hour = next(r for r in cost if r["start"] == local(2026, 10, 1).timestamp())
+    assert oct_hour["state"] == pytest.approx(0.4 * 0.2642)
+    assert float(hass.states.get("sensor.ekz_100001_last_full_day_cost").state) == pytest.approx(
+        9.6 * 0.2642, abs=0.01
+    )
+    price = hass.states.get("sensor.ekz_100001_current_price")
+    assert float(price.state) == pytest.approx(0.2642)
+    assert price.attributes["tariff"] == "400ST"
+
     # Next poll: EKZ corrected an older value and delivered more data.
     fake.overrides[local(2026, 11, 6, 10)] = 1.1
     fake.data_until = local(2026, 11, 8, 7, 15)
@@ -158,6 +185,33 @@ async def test_initial_import_and_refetch(
     assert old_last["state"] == pytest.approx(0.4)
     day = hass.states.get("sensor.ekz_100001_last_full_day_consumption")
     assert day.attributes["date"] == "2026-11-07"
+    cost = await _assert_costs(hass, PricePlan())
+    assert cost[-1]["sum"] == pytest.approx(
+        sum(r["state"] * PricePlan().price(datetime.fromtimestamp(r["start"], UTC)) for r in rows)
+    )
+
+
+async def test_price_options_recompute_history(
+    hass: HomeAssistant, entry: MockConfigEntry, freezer: FrozenDateTimeFactory
+):
+    freezer.move_to(local(2026, 11, 8, 14))
+    fake = FakeClient(first_day=date(2026, 9, 25), data_until=local(2026, 11, 7, 7, 15))
+    with patch("custom_components.ekz.EkzClient", return_value=fake):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+        await async_wait_recording_done(hass)
+        await _assert_costs(hass, PricePlan())
+
+        options = {"tariff": "custom", "winter_price": 30.0, "summer_price": 20.0}
+        hass.config_entries.async_update_entry(entry, options=options)
+        await hass.config_entries.async_reload(entry.entry_id)
+        await hass.async_block_till_done()
+        await async_wait_recording_done(hass)
+
+    # Whole history re-priced, not just the refetch window.
+    cost = await _assert_costs(hass, PricePlan.from_options(options))
+    assert cost[0]["state"] == pytest.approx(0.4 * 0.20)
+    assert float(hass.states.get("sensor.ekz_100001_current_price").state) == pytest.approx(0.30)
 
 
 async def test_auth_failure_starts_reauth(

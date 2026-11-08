@@ -7,6 +7,12 @@ DOMAIN = "ekz"
 
 CONF_INSTALLATION_ID = "installation_id"
 CONF_TOTP_SECRET = "totp_secret"
+CONF_TARIFF = "tariff"
+CONF_EXTRA_RP = "extra_rp_per_kwh"
+CONF_WINTER_PRICE = "winter_price"
+CONF_SUMMER_PRICE = "summer_price"
+
+CURRENCY = "CHF"
 
 BASE_URL = "https://my.ekz.ch"
 EKZ_TZ = ZoneInfo("Europe/Zurich")
@@ -24,3 +30,8 @@ CHUNK_DAYS = 31
 def statistic_id(installation_id: str) -> str:
     """Return the external statistic id for an installation's consumption."""
     return f"{DOMAIN}:consumption_{installation_id}"
+
+
+def cost_statistic_id(installation_id: str) -> str:
+    """Return the external statistic id for an installation's energy cost."""
+    return f"{DOMAIN}:cost_{installation_id}"

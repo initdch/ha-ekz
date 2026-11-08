@@ -43,8 +43,50 @@
   },
   "entity": {
     "sensor": {
-      "data_until": { "name": "Data available until" },
-      "last_full_day": { "name": "Last full day consumption" }
+      "data_until": {
+        "name": "Data available until"
+      },
+      "last_full_day": {
+        "name": "Last full day consumption"
+      },
+      "last_full_day_cost": {
+        "name": "Last full day cost"
+      },
+      "current_price": {
+        "name": "Current price"
+      }
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Prices",
+        "description": "Prices used for the cost statistic (ekz:cost_…), including surcharges and VAT. Built-in EKZ prices cover 2025–2027; later years use the newest known prices. Monthly base and metering fees are not included. Saving recalculates the whole cost history.",
+        "data": {
+          "tariff": "Grid product",
+          "extra_rp_per_kwh": "Extra charge (Rp./kWh)",
+          "winter_price": "Winter price (Rp./kWh)",
+          "summer_price": "Summer price (Rp./kWh)"
+        },
+        "data_description": {
+          "extra_rp_per_kwh": "Added to every kWh, e.g. your municipality's fees (\"Abgaben an Gemeinwesen\") from your bill.",
+          "winter_price": "Only for custom prices: Oct–Mar, total incl. VAT.",
+          "summer_price": "Only for custom prices: Apr–Sep, total incl. VAT."
+        }
+      }
+    },
+    "error": {
+      "custom_prices_required": "Enter both a winter and a summer price for custom prices."
+    }
+  },
+  "selector": {
+    "tariff": {
+      "options": {
+        "400ST": "EKZ Netz 400ST (standard)",
+        "400F": "EKZ Netz 400F (flexibility controlled by EKZ)",
+        "400WP": "EKZ Netz 400WP (heat pump)",
+        "custom": "Custom summer/winter prices"
+      }
     }
   }
 }

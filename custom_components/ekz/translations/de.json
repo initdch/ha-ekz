@@ -43,8 +43,50 @@
   },
   "entity": {
     "sensor": {
-      "data_until": { "name": "Daten verfügbar bis" },
-      "last_full_day": { "name": "Verbrauch letzter ganzer Tag" }
+      "data_until": {
+        "name": "Daten verfügbar bis"
+      },
+      "last_full_day": {
+        "name": "Verbrauch letzter ganzer Tag"
+      },
+      "last_full_day_cost": {
+        "name": "Kosten letzter ganzer Tag"
+      },
+      "current_price": {
+        "name": "Aktueller Preis"
+      }
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Preise",
+        "description": "Preise für die Kostenstatistik (ekz:cost_…), inkl. Zuschlägen und MWST. Die eingebauten EKZ-Preise decken 2025–2027 ab; spätere Jahre verwenden die neuesten bekannten Preise. Grund- und Messgebühren pro Monat sind nicht enthalten. Beim Speichern wird die gesamte Kostenhistorie neu berechnet.",
+        "data": {
+          "tariff": "Netzprodukt",
+          "extra_rp_per_kwh": "Zuschlag (Rp./kWh)",
+          "winter_price": "Winterpreis (Rp./kWh)",
+          "summer_price": "Sommerpreis (Rp./kWh)"
+        },
+        "data_description": {
+          "extra_rp_per_kwh": "Wird zu jeder kWh addiert, z. B. die Gemeindeabgaben («Abgaben an Gemeinwesen») gemäss deiner Rechnung.",
+          "winter_price": "Nur für eigene Preise: Okt.–März, total inkl. MWST.",
+          "summer_price": "Nur für eigene Preise: Apr.–Sept., total inkl. MWST."
+        }
+      }
+    },
+    "error": {
+      "custom_prices_required": "Für eigene Preise sowohl Winter- als auch Sommerpreis eingeben."
+    }
+  },
+  "selector": {
+    "tariff": {
+      "options": {
+        "400ST": "EKZ Netz 400ST (Standard)",
+        "400F": "EKZ Netz 400F (Flexibilität durch EKZ gesteuert)",
+        "400WP": "EKZ Netz 400WP (Wärmepumpe)",
+        "custom": "Eigene Sommer-/Winterpreise"
+      }
     }
   }
 }
