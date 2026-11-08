@@ -1,0 +1,50 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "myEKZ-Login",
+        "description": "Melde dich mit Benutzername und Passwort von myEKZ an. Logins über Google/Apple/Facebook lassen sich nicht automatisieren: setze zuerst über «Passwort vergessen» ein EKZ-Passwort.",
+        "data": {
+          "username": "Benutzername",
+          "password": "Passwort",
+          "totp_secret": "Authenticator-Schlüssel (TOTP)"
+        },
+        "data_description": {
+          "totp_secret": "Nur bei aktivierter Zwei-Faktor-Anmeldung per Authenticator-App: der Einrichtungsschlüssel unter «QR-Code kann nicht gescannt werden»."
+        }
+      },
+      "installation": {
+        "title": "Anlage",
+        "description": "Wähle die Anlage, deren 15-Minuten-Werte importiert werden sollen.",
+        "data": {
+          "installation_id": "Anlage"
+        }
+      },
+      "reauth_confirm": {
+        "title": "myEKZ erneut anmelden",
+        "description": "Die Anmeldung für {username} funktioniert nicht mehr.",
+        "data": {
+          "password": "Passwort",
+          "totp_secret": "Authenticator-Schlüssel (TOTP)"
+        }
+      }
+    },
+    "error": {
+      "invalid_auth": "Ungültige Anmeldedaten",
+      "cannot_connect": "Verbindung fehlgeschlagen",
+      "two_factor": "myEKZ verlangt einen zweiten Faktor, der nicht automatisierbar ist. Verwende eine Authenticator-App (und gib deren Schlüssel ein) oder deaktiviere die SMS-Zwei-Faktor-Anmeldung.",
+      "no_installations": "Für dieses Konto wurde keine Stromanlage gefunden.",
+      "unknown": "Unerwarteter Fehler"
+    },
+    "abort": {
+      "already_configured": "Bereits eingerichtet",
+      "reauth_successful": "Erneute Anmeldung erfolgreich"
+    }
+  },
+  "entity": {
+    "sensor": {
+      "data_until": { "name": "Daten verfügbar bis" },
+      "last_full_day": { "name": "Verbrauch letzter ganzer Tag" }
+    }
+  }
+}

@@ -1,0 +1,50 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "myEKZ login",
+        "description": "Log in with your myEKZ username and password. Google/Apple/Facebook logins can't be automated: set an EKZ password via \"Forgot password\" first.",
+        "data": {
+          "username": "[%key:common::config_flow::data::username%]",
+          "password": "[%key:common::config_flow::data::password%]",
+          "totp_secret": "Authenticator secret (TOTP)"
+        },
+        "data_description": {
+          "totp_secret": "Only if two-factor login with an authenticator app is enabled: the setup key shown under \"can't scan the QR code\"."
+        }
+      },
+      "installation": {
+        "title": "Installation",
+        "description": "Choose the installation whose 15-minute data should be imported.",
+        "data": {
+          "installation_id": "Installation"
+        }
+      },
+      "reauth_confirm": {
+        "title": "Re-authenticate myEKZ",
+        "description": "The login for {username} no longer works.",
+        "data": {
+          "password": "[%key:common::config_flow::data::password%]",
+          "totp_secret": "Authenticator secret (TOTP)"
+        }
+      }
+    },
+    "error": {
+      "invalid_auth": "[%key:common::config_flow::error::invalid_auth%]",
+      "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
+      "two_factor": "myEKZ asks for a second factor that can't be automated. Use an authenticator app (and enter its secret) or disable SMS two-factor login.",
+      "no_installations": "No electricity installation found for this account.",
+      "unknown": "[%key:common::config_flow::error::unknown%]"
+    },
+    "abort": {
+      "already_configured": "[%key:common::config_flow::abort::already_configured_device%]",
+      "reauth_successful": "[%key:common::config_flow::abort::reauth_successful%]"
+    }
+  },
+  "entity": {
+    "sensor": {
+      "data_until": { "name": "Data available until" },
+      "last_full_day": { "name": "Last full day consumption" }
+    }
+  }
+}

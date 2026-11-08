@@ -1,0 +1,13 @@
+{
+  "domain": "ekz",
+  "name": "EKZ",
+  "codeowners": ["@initdch"],
+  "config_flow": true,
+  "dependencies": ["recorder"],
+  "documentation": "https://github.com/initdch/ha-ekz",
+  "integration_type": "service",
+  "iot_class": "cloud_polling",
+  "issue_tracker": "https://github.com/initdch/ha-ekz/issues",
+  "requirements": [],
+  "version": "0.1.0"
+}

@@ -1,0 +1,135 @@
+"""Config flow for EKZ."""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import Mapping
+from typing import Any
+
+import voluptuous as vol
+from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
+from homeassistant.const import CONF_PASSWORD, CONF_USERNAME
+from homeassistant.helpers.aiohttp_client import async_create_clientsession
+from homeassistant.helpers.selector import (
+    SelectOptionDict,
+    SelectSelector,
+    SelectSelectorConfig,
+    TextSelector,
+    TextSelectorConfig,
+    TextSelectorType,
+)
+
+from .api import EkzAuthError, EkzClient, EkzConnectionError, EkzTwoFactorError, Installation
+from .const import CONF_INSTALLATION_ID, CONF_TOTP_SECRET, DOMAIN
+
+_LOGGER = logging.getLogger(__name__)
+
+_PASSWORD = TextSelector(TextSelectorConfig(type=TextSelectorType.PASSWORD))
+
+
+class EkzConfigFlow(ConfigFlow, domain=DOMAIN):
+    """Handle a config flow for EKZ."""
+
+    VERSION = 1
+
+    def __init__(self) -> None:
+        self._credentials: dict[str, Any] = {}
+        self._installations: list[Installation] = []
+
+    async def _validate(self, data: Mapping[str, Any]) -> tuple[list[Installation], dict[str, str]]:
+        client = EkzClient(
+            async_create_clientsession(self.hass),
+            data[CONF_USERNAME],
+            data[CONF_PASSWORD],
+            data.get(CONF_TOTP_SECRET),
+        )
+        try:
+            await client.login()
+            return await client.get_installations(), {}
+        except EkzTwoFactorError:
+            return [], {"base": "two_factor"}
+        except EkzAuthError:
+            return [], {"base": "invalid_auth"}
+        except EkzConnectionError:
+            return [], {"base": "cannot_connect"}
+        except Exception:
+            _LOGGER.exception("Unexpected error during EKZ login")
+            return [], {"base": "unknown"}
+
+    async def async_step_user(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        """Ask for myEKZ credentials."""
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            installations, errors = await self._validate(user_input)
+            if not errors and not installations:
+                errors["base"] = "no_installations"
+            if not errors:
+                self._credentials = user_input
+                self._installations = installations
+                return await self.async_step_installation()
+        return self.async_show_form(
+            step_id="user",
+            data_schema=self.add_suggested_values_to_schema(
+                vol.Schema(
+                    {
+                        vol.Required(CONF_USERNAME): str,
+                        vol.Required(CONF_PASSWORD): _PASSWORD,
+                        vol.Optional(CONF_TOTP_SECRET): _PASSWORD,
+                    }
+                ),
+                user_input,
+            ),
+            errors=errors,
+        )
+
+    async def async_step_installation(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Pick the installation (Anlage) to import."""
+        if user_input is not None:
+            iid = user_input[CONF_INSTALLATION_ID]
+            await self.async_set_unique_id(iid)
+            self._abort_if_unique_id_configured()
+            inst = next(i for i in self._installations if i.id == iid)
+            return self.async_create_entry(
+                title=f"EKZ {inst.address or iid}",
+                data={**self._credentials, CONF_INSTALLATION_ID: iid},
+            )
+        options = [SelectOptionDict(value=i.id, label=i.label) for i in self._installations]
+        return self.async_show_form(
+            step_id="installation",
+            data_schema=vol.Schema(
+                {
+                    vol.Required(
+                        CONF_INSTALLATION_ID, default=self._installations[0].id
+                    ): SelectSelector(SelectSelectorConfig(options=options)),
+                }
+            ),
+        )
+
+    async def async_step_reauth(self, entry_data: Mapping[str, Any]) -> ConfigFlowResult:
+        """Credentials stopped working."""
+        return await self.async_step_reauth_confirm()
+
+    async def async_step_reauth_confirm(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Ask for a new password / TOTP secret."""
+        entry = self._get_reauth_entry()
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            data = {**entry.data, **user_input}
+            _, errors = await self._validate(data)
+            if not errors:
+                return self.async_update_reload_and_abort(entry, data=data)
+        return self.async_show_form(
+            step_id="reauth_confirm",
+            data_schema=vol.Schema(
+                {
+                    vol.Required(CONF_PASSWORD): _PASSWORD,
+                    vol.Optional(CONF_TOTP_SECRET): _PASSWORD,
+                }
+            ),
+            description_placeholders={"username": entry.data[CONF_USERNAME]},
+            errors=errors,
+        )

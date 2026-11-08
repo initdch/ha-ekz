@@ -1,0 +1,50 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "myEKZ login",
+        "description": "Log in with your myEKZ username and password. Google/Apple/Facebook logins can't be automated: set an EKZ password via \"Forgot password\" first.",
+        "data": {
+          "username": "Username",
+          "password": "Password",
+          "totp_secret": "Authenticator secret (TOTP)"
+        },
+        "data_description": {
+          "totp_secret": "Only if two-factor login with an authenticator app is enabled: the setup key shown under \"can't scan the QR code\"."
+        }
+      },
+      "installation": {
+        "title": "Installation",
+        "description": "Choose the installation whose 15-minute data should be imported.",
+        "data": {
+          "installation_id": "Installation"
+        }
+      },
+      "reauth_confirm": {
+        "title": "Re-authenticate myEKZ",
+        "description": "The login for {username} no longer works.",
+        "data": {
+          "password": "Password",
+          "totp_secret": "Authenticator secret (TOTP)"
+        }
+      }
+    },
+    "error": {
+      "invalid_auth": "Invalid authentication",
+      "cannot_connect": "Failed to connect",
+      "two_factor": "myEKZ asks for a second factor that can't be automated. Use an authenticator app (and enter its secret) or disable SMS two-factor login.",
+      "no_installations": "No electricity installation found for this account.",
+      "unknown": "Unexpected error"
+    },
+    "abort": {
+      "already_configured": "Device is already configured",
+      "reauth_successful": "Re-authentication was successful"
+    }
+  },
+  "entity": {
+    "sensor": {
+      "data_until": { "name": "Data available until" },
+      "last_full_day": { "name": "Last full day consumption" }
+    }
+  }
+}

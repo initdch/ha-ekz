@@ -1,0 +1,254 @@
+"""Async client for the (unofficial) myEKZ portal API.
+
+The portal has no public API. It uses a Keycloak form login and keeps the
+session server-side (JSESSIONID cookie); data comes from JSON endpoints under
+/api/portal-services/. Login flow based on https://github.com/mensi/ekzexport.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import html
+import logging
+import re
+from dataclasses import dataclass
+from datetime import date
+from typing import Any
+from urllib.parse import urljoin
+
+import aiohttp
+
+from .const import BASE_URL, DATA_TYPE_15MIN
+from .parse import totp
+
+_LOGGER = logging.getLogger(__name__)
+
+_HTML_HEADERS = {"Accept": "text/html,application/xhtml+xml,application/xml"}
+_JSON_HEADERS = {
+    "Accept": "application/json, text/plain, */*",
+    "X-Requested-With": "XMLHttpRequest",
+}
+_MAINTENANCE_MARKERS = ("Es tut uns leid", "Systemunterbruch")
+_TIMEOUT = aiohttp.ClientTimeout(total=60)
+
+
+class EkzError(Exception):
+    """Base error."""
+
+
+class EkzConnectionError(EkzError):
+    """Network problem or unexpected response."""
+
+
+class EkzMaintenanceError(EkzConnectionError):
+    """myEKZ reports maintenance."""
+
+
+class EkzAuthError(EkzError):
+    """Credentials rejected."""
+
+
+class EkzTwoFactorError(EkzAuthError):
+    """A second factor is required that we cannot provide."""
+
+
+@dataclass(frozen=True)
+class Installation:
+    """An installation (Anlage) of the account."""
+
+    id: str
+    address: str | None
+    move_in: str | None
+    move_out: str | None
+
+    @property
+    def label(self) -> str:
+        parts = [self.id]
+        if self.address:
+            parts.append(self.address)
+        if self.move_out:
+            parts.append(f"until {self.move_out}")
+        return " – ".join(parts)
+
+
+def _form_action(page: str, form_id: str, base: str = "") -> str | None:
+    match = re.search(rf'<form\b[^>]*\bid="{re.escape(form_id)}"[^>]*>', page)
+    if not match:
+        return None
+    action = re.search(r'\baction="([^"]+)"', match.group(0))
+    return urljoin(base, html.unescape(action.group(1))) if action else None
+
+
+def _first_form_action(page: str, base: str = "") -> str | None:
+    action = re.search(r'<form\b[^>]*\baction="([^"]+)"', page)
+    return urljoin(base, html.unescape(action.group(1))) if action else None
+
+
+class EkzClient:
+    """Session-holding client for myEKZ."""
+
+    def __init__(
+        self,
+        session: aiohttp.ClientSession,
+        username: str,
+        password: str,
+        totp_secret: str | None = None,
+        base_url: str = BASE_URL,
+    ) -> None:
+        self._session = session
+        self._username = username
+        self._password = password
+        self._totp_secret = totp_secret or None
+        self._base_url = base_url.rstrip("/")
+        self._landing = f"{self._base_url}/nutzerdaten/"
+        self._logged_in = False
+        self._login_lock = asyncio.Lock()
+
+    async def login(self) -> None:
+        """Run the Keycloak form login. Raises EkzAuthError on bad credentials."""
+        async with self._login_lock:
+            self._logged_in = False
+            try:
+                await self._do_login()
+            except (aiohttp.ClientError, TimeoutError) as err:
+                raise EkzConnectionError(f"Login request failed: {err}") from err
+            self._logged_in = True
+
+    async def _post_form(self, url: str, data: dict[str, str]) -> tuple[str, str]:
+        async with self._session.post(
+            url, data=data, headers=_HTML_HEADERS, timeout=_TIMEOUT
+        ) as resp:
+            resp.raise_for_status()
+            return str(resp.url), await resp.text()
+
+    async def _do_login(self) -> None:
+        async with self._session.get(
+            self._landing, headers=_HTML_HEADERS, timeout=_TIMEOUT
+        ) as resp:
+            resp.raise_for_status()
+            url, page = str(resp.url), await resp.text()
+
+        if any(m in page for m in _MAINTENANCE_MARKERS):
+            raise EkzMaintenanceError("myEKZ is offline for maintenance")
+        action = _form_action(page, "kc-form-login", url)
+        if action is None:
+            if url == self._landing:
+                return  # Session still valid.
+            raise EkzConnectionError("Login form not found")
+
+        url, page = await self._post_form(
+            action,
+            {"username": self._username, "password": self._password, "credentialId": ""},
+        )
+
+        if "ensu_mobile_number_config" in url:
+            # myEKZ occasionally asks to add a mobile number; skip it.
+            if not (action := _first_form_action(page, url)):
+                raise EkzConnectionError("Mobile number prompt without form")
+            url, page = await self._post_form(
+                action, {"mobile_number": "", "cancel": "Später einrichten"}
+            )
+        elif "login-actions/authenticate" in url:
+            if otp_action := _form_action(page, "kc-otp-login-form", url):
+                if not self._totp_secret:
+                    raise EkzTwoFactorError("Authenticator code required but no TOTP secret set")
+                url, page = await self._post_form(otp_action, {"otp": totp(self._totp_secret)})
+            elif _form_action(page, "kc-sms-code-login-form"):
+                raise EkzTwoFactorError("SMS second factor is not supported")
+            elif _form_action(page, "kc-form-login"):
+                raise EkzAuthError("Invalid username or password")
+
+        if url != self._landing:
+            if any(m in page for m in _MAINTENANCE_MARKERS):
+                raise EkzMaintenanceError("myEKZ is offline for maintenance")
+            if _form_action(page, "kc-form-login") or _form_action(page, "kc-otp-login-form"):
+                raise EkzAuthError("Login rejected")
+            raise EkzConnectionError("Login ended on an unexpected page")
+
+    async def _get_json(self, path: str) -> Any:
+        """GET a portal-services endpoint, logging in again once if needed."""
+        for attempt in range(2):
+            if not self._logged_in:
+                await self.login()
+            try:
+                token = await self._csrf_token()
+                if token is not None:
+                    async with self._session.get(
+                        f"{self._base_url}/api/portal-services/{path}",
+                        headers={**_JSON_HEADERS, "X-CSRF-TOKEN": token},
+                        allow_redirects=False,
+                        timeout=_TIMEOUT,
+                    ) as resp:
+                        # Expired sessions show up as redirects to login, 401/403
+                        # or (per ekzexport) a plain 500.
+                        if resp.status < 300:
+                            return await resp.json()
+                        if resp.status not in (301, 302, 303, 307, 401, 403, 500):
+                            raise EkzConnectionError(f"{path.split('?')[0]}: HTTP {resp.status}")
+                        status = resp.status
+                else:
+                    status = "csrf"
+            except (aiohttp.ClientError, TimeoutError) as err:
+                raise EkzConnectionError(f"Request failed: {err}") from err
+            _LOGGER.debug("Session looks expired (%s), attempt %d", status, attempt + 1)
+            self._logged_in = False
+        raise EkzConnectionError(f"{path.split('?')[0]}: still failing after re-login")
+
+    async def _csrf_token(self) -> str | None:
+        async with self._session.get(
+            f"{self._base_url}/api/portal-services/csrf/v1/token",
+            headers=_JSON_HEADERS,
+            allow_redirects=False,
+            timeout=_TIMEOUT,
+        ) as resp:
+            if resp.status != 200:
+                return None
+            return (await resp.json()).get("token")
+
+    async def get_installations(self) -> list[Installation]:
+        """List electricity installations, newest move-in first."""
+        data = await self._get_json(
+            "consumption-view/v1/installation-selection-data?installationVariant=CONSUMPTION"
+        )
+        contracts = {c.get("anlage"): c for c in data.get("contracts") or []}
+        places = {p.get("vstelle"): p for p in data.get("evbs") or []}
+        result = []
+        for anlage in data.get("eanl") or []:
+            if anlage.get("sparte") not in (None, "ELECTRICITY"):
+                continue
+            iid = anlage["anlage"]
+            addr = (places.get(anlage.get("vstelle")) or {}).get("address") or {}
+            address = " ".join(filter(None, [addr.get("street"), addr.get("houseNumber")]))
+            city = " ".join(filter(None, [addr.get("postalCode"), addr.get("city")]))
+            contract = contracts.get(iid) or {}
+            result.append(
+                Installation(
+                    id=iid,
+                    address=", ".join(filter(None, [address, city])) or None,
+                    move_in=contract.get("einzdat"),
+                    move_out=contract.get("auszdat"),
+                )
+            )
+        result.sort(key=lambda i: (i.move_out is None, i.move_in or ""), reverse=True)
+        return result
+
+    async def get_properties(self, installation_id: str) -> list[dict[str, Any]]:
+        """Return available data ranges, e.g. {'property': 'VERB_15MIN', 'ab': ..., 'bis': ...}."""
+        data = await self._get_json(
+            f"consumption-view/v1/installation-data?installationId={installation_id}"
+        )
+        return data.get("status") or []
+
+    async def get_consumption(
+        self,
+        installation_id: str,
+        date_from: date,
+        date_to: date,
+        data_type: str = DATA_TYPE_15MIN,
+    ) -> dict[str, Any]:
+        """Fetch consumption data for an inclusive local date range."""
+        return await self._get_json(
+            "consumption-view/v1/consumption-data"
+            f"?installationId={installation_id}&from={date_from.isoformat()}"
+            f"&to={date_to.isoformat()}&type={data_type}"
+        )
