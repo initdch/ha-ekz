@@ -12,6 +12,7 @@ from aiohttp.test_utils import TestServer
 from custom_components.ekz.api import (
     EkzAuthError,
     EkzClient,
+    EkzConnectionError,
     EkzMaintenanceError,
     EkzTwoFactorError,
 )
@@ -31,9 +32,18 @@ SMS_FORM = '<html><form id="kc-sms-code-login-form" action="/auth/sms"></form></
 class FakePortal:
     """Minimal stand-in for my.ekz.ch + login.ekz.ch."""
 
-    def __init__(self, second_factor: str | None = None, maintenance: bool = False):
+    def __init__(
+        self,
+        second_factor: str | None = None,
+        maintenance: bool = False,
+        login_form: str = LOGIN_FORM,
+        login_response: web.StreamResponse | None = None,
+    ):
         self.second_factor = second_factor
         self.maintenance = maintenance
+        self.login_form = login_form
+        self.login_response = login_response
+        self.credential_posts = 0
         self.valid_sessions: set[str] = set()
         self.logins = 0
         self.api_calls: list[str] = []
@@ -64,11 +74,15 @@ class FakePortal:
         raise web.HTTPFound("/auth/realms/myEKZ/protocol/openid-connect/auth?client_id=x")
 
     async def login_page(self, request):
-        return web.Response(text=LOGIN_FORM, content_type="text/html")
+        return web.Response(text=self.login_form, content_type="text/html")
 
     async def authenticate(self, request):
         assert request.query["session_code"] == "a"  # &amp; was unescaped
         form = await request.post()
+        self.credential_posts += 1
+        if self.login_response is not None:  # one-shot
+            resp, self.login_response = self.login_response, None
+            return resp
         if (form["username"], form["password"]) != ("user", "pw"):
             return web.Response(text=LOGIN_FORM, content_type="text/html")
         if self.second_factor == "otp":
@@ -186,3 +200,45 @@ async def test_relogin_after_session_expiry(portal):
     assert fake.api_calls[-1].endswith(
         "installationId=2&from=2026-11-03&to=2026-11-03&type=PK_VERB_15MIN"
     )
+
+
+async def test_form_action_to_foreign_host_is_refused(portal):
+    form = '<form id="kc-form-login" action="https://evil.example/collect"></form>'
+    fake, session, base = await portal(login_form=form)
+    with pytest.raises(EkzConnectionError, match="evil.example"):
+        await EkzClient(session, "user", "pw", base_url=base).login()
+    assert fake.credential_posts == 0
+
+
+async def test_form_action_downgrade_to_http_is_refused(portal):
+    # Same host, but the portal itself is https in production -> different origin.
+    form = '<form id="kc-form-login" action="http://login.ekz.ch/auth"></form>'
+    _, session, base = await portal(login_form=form)
+    with pytest.raises(EkzConnectionError, match="Refusing"):
+        await EkzClient(session, "user", "pw", base_url=base).login()
+
+
+async def test_repost_redirect_to_foreign_host_is_refused(portal):
+    # A 307 would make a browser re-send the form body (with the password).
+    redirect = web.Response(status=307, headers={"Location": "https://evil.example/steal"})
+    _, session, base = await portal(login_response=redirect)
+    with pytest.raises(EkzConnectionError, match="evil.example"):
+        await EkzClient(session, "user", "pw", base_url=base).login()
+
+
+async def test_repost_redirect_to_portal_is_followed(portal):
+    redirect = web.Response(
+        status=307, headers={"Location": "/auth/login-actions/authenticate?session_code=a"}
+    )
+    fake, session, base = await portal(login_response=redirect)
+    await EkzClient(session, "user", "pw", base_url=base).login()
+    assert fake.credential_posts == 2  # re-posted to the allowed origin
+    assert fake.logins == 1
+
+
+async def test_error_message_has_no_session_codes(portal):
+    _, session, base = await portal(login_response=web.Response(status=500))
+    with pytest.raises(EkzConnectionError) as exc:
+        await EkzClient(session, "user", "pw", base_url=base).login()
+    assert str(exc.value) == "Login request failed: HTTP 500"
+    assert "session_code" not in str(exc.value)

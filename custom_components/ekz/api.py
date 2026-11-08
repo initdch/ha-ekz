@@ -17,6 +17,7 @@ from typing import Any
 from urllib.parse import urljoin
 
 import aiohttp
+from yarl import URL
 
 from .const import BASE_URL, DATA_TYPE_15MIN
 from .parse import totp
@@ -30,6 +31,11 @@ _JSON_HEADERS = {
 }
 _MAINTENANCE_MARKERS = ("Es tut uns leid", "Systemunterbruch")
 _TIMEOUT = aiohttp.ClientTimeout(total=60)
+# Keycloak host the portal redirects to. Credentials are only ever sent to this
+# host or to the portal itself, never to whatever a form or redirect points at.
+_LOGIN_ORIGIN = URL("https://login.ekz.ch").origin()
+_REDIRECTS = (301, 302, 303, 307, 308)
+_MAX_REDIRECTS = 10
 
 
 class EkzError(Exception):
@@ -71,6 +77,15 @@ class Installation:
         return " – ".join(parts)
 
 
+def _describe(err: BaseException) -> str:
+    """Short error text without URLs (Keycloak URLs carry one-time session codes)."""
+    if isinstance(err, aiohttp.ClientResponseError):
+        return f"HTTP {err.status}"
+    if isinstance(err, TimeoutError):
+        return "timeout"
+    return type(err).__name__
+
+
 def _form_action(page: str, form_id: str, base: str = "") -> str | None:
     match = re.search(rf'<form\b[^>]*\bid="{re.escape(form_id)}"[^>]*>', page)
     if not match:
@@ -101,6 +116,7 @@ class EkzClient:
         self._totp_secret = totp_secret or None
         self._base_url = base_url.rstrip("/")
         self._landing = f"{self._base_url}/nutzerdaten/"
+        self._allowed_origins = {URL(self._base_url).origin(), _LOGIN_ORIGIN}
         self._logged_in = False
         self._login_lock = asyncio.Lock()
 
@@ -111,22 +127,44 @@ class EkzClient:
             try:
                 await self._do_login()
             except (aiohttp.ClientError, TimeoutError) as err:
-                raise EkzConnectionError(f"Login request failed: {err}") from err
+                raise EkzConnectionError(f"Login request failed: {_describe(err)}") from err
             self._logged_in = True
 
+    async def _fetch(self, url: str, data: dict[str, str] | None = None) -> tuple[str, str]:
+        """GET (or POST ``data``) a login page, following redirects by hand.
+
+        Every hop is checked against the allowed origins *before* the request is
+        sent, so a manipulated form action or a 307/308 redirect (which re-posts
+        the body) can't send the password elsewhere or over plain http.
+        """
+        method = "GET" if data is None else "POST"
+        for _ in range(_MAX_REDIRECTS + 1):
+            if (origin := URL(url).origin()) not in self._allowed_origins:
+                raise EkzConnectionError(f"Refusing to continue login at {origin}")
+            async with self._session.request(
+                method,
+                url,
+                data=data,
+                headers=_HTML_HEADERS,
+                allow_redirects=False,
+                timeout=_TIMEOUT,
+            ) as resp:
+                if resp.status in _REDIRECTS:
+                    if not (location := resp.headers.get("Location")):
+                        raise EkzConnectionError(f"HTTP {resp.status} without location")
+                    url = urljoin(str(resp.url), location)
+                    if resp.status not in (307, 308):
+                        method, data = "GET", None
+                    continue
+                resp.raise_for_status()
+                return str(resp.url), await resp.text()
+        raise EkzConnectionError("Too many redirects during login")
+
     async def _post_form(self, url: str, data: dict[str, str]) -> tuple[str, str]:
-        async with self._session.post(
-            url, data=data, headers=_HTML_HEADERS, timeout=_TIMEOUT
-        ) as resp:
-            resp.raise_for_status()
-            return str(resp.url), await resp.text()
+        return await self._fetch(url, data)
 
     async def _do_login(self) -> None:
-        async with self._session.get(
-            self._landing, headers=_HTML_HEADERS, timeout=_TIMEOUT
-        ) as resp:
-            resp.raise_for_status()
-            url, page = str(resp.url), await resp.text()
+        url, page = await self._fetch(self._landing)
 
         if any(m in page for m in _MAINTENANCE_MARKERS):
             raise EkzMaintenanceError("myEKZ is offline for maintenance")
@@ -189,7 +227,7 @@ class EkzClient:
                 else:
                     status = "csrf"
             except (aiohttp.ClientError, TimeoutError) as err:
-                raise EkzConnectionError(f"Request failed: {err}") from err
+                raise EkzConnectionError(f"Request failed: {_describe(err)}") from err
             _LOGGER.debug("Session looks expired (%s), attempt %d", status, attempt + 1)
             self._logged_in = False
         raise EkzConnectionError(f"{path.split('?')[0]}: still failing after re-login")
