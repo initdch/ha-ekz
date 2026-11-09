@@ -33,6 +33,7 @@ from .const import (
     DOMAIN,
     EKZ_TZ,
     PROPERTY_15MIN,
+    QUIET_INTERVAL,
     REFETCH_DAYS,
     UPDATE_INTERVAL,
     cost_statistic_id,
@@ -81,12 +82,19 @@ class EkzCoordinator(DataUpdateCoordinator[EkzData]):
         self._costs_synced = False
 
     async def _async_update_data(self) -> EkzData:
+        previous = self.data.data_until if self.data else None
+        self.update_interval = UPDATE_INTERVAL
         try:
-            return await self._import()
+            result = await self._import()
         except EkzAuthError as err:
             raise ConfigEntryAuthFailed(str(err)) from err
         except EkzError as err:
             raise UpdateFailed(str(err)) from err
+        if previous and result.data_until and result.data_until > previous:
+            # Today's delivery is in; the next one is about a day away.
+            self.update_interval = QUIET_INTERVAL
+            _LOGGER.debug("New data until %s, next poll in %s", result.data_until, QUIET_INTERVAL)
+        return result
 
     async def _first_available_date(self) -> date | None:
         props = await self.client.get_properties(self.installation_id)

@@ -19,7 +19,8 @@ as the myEKZ web app (see [docs/ekz-api.md](docs/ekz-api.md)). Login flow based 
 - Sensor **Current price**: CHF/kWh applying right now.
 
 EKZ publishes data with a delay of roughly a day, so this is not live consumption. The
-integration polls every 3 hours and re-imports the last 3 days each time to pick up
+integration checks every 3 hours until EKZ's daily delivery has arrived, then pauses for
+18 hours (about 3 polls a day). Each poll re-imports the last 3 days to pick up
 corrections.
 
 ## Requirements

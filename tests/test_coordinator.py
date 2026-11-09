@@ -226,3 +226,37 @@ async def test_auth_failure_starts_reauth(
     assert entry.state is ConfigEntryState.SETUP_ERROR
     flows = hass.config_entries.flow.async_progress()
     assert [f["context"]["source"] for f in flows] == ["reauth"]
+
+
+async def test_poll_interval_adapts_to_daily_delivery(
+    hass: HomeAssistant, entry: MockConfigEntry, freezer: FrozenDateTimeFactory
+):
+    freezer.move_to(local(2026, 11, 8, 14))
+    fake = FakeClient(first_day=date(2026, 11, 1), data_until=local(2026, 11, 7, 7, 15))
+    with patch("custom_components.ekz.EkzClient", return_value=fake):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+    coordinator = entry.runtime_data
+    # Right after startup we can't tell whether this is the newest delivery.
+    assert coordinator.update_interval == timedelta(hours=3)
+
+    async def poll() -> None:
+        await coordinator.async_refresh()
+        await hass.async_block_till_done()
+
+    await poll()  # nothing new
+    assert coordinator.update_interval == timedelta(hours=3)
+
+    fake.data_until = local(2026, 11, 8, 7, 15)  # daily delivery arrived
+    await poll()
+    assert coordinator.update_interval == timedelta(hours=18)
+
+    await poll()  # next check finds nothing new -> back to frequent polling
+    assert coordinator.update_interval == timedelta(hours=3)
+
+    fake.data_until = local(2026, 11, 9, 7, 15)
+    await poll()
+    assert coordinator.update_interval == timedelta(hours=18)
+    fake.fail_auth = True  # errors always fall back to the short interval
+    await poll()
+    assert coordinator.update_interval == timedelta(hours=3)
