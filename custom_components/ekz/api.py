@@ -11,6 +11,7 @@ import asyncio
 import html
 import logging
 import re
+import time
 from dataclasses import dataclass
 from datetime import date
 from typing import Any
@@ -20,7 +21,7 @@ import aiohttp
 from yarl import URL
 
 from .const import BASE_URL, DATA_TYPE_15MIN
-from .parse import totp
+from .parse import TotpConfig, parse_totp
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -36,6 +37,9 @@ _TIMEOUT = aiohttp.ClientTimeout(total=60)
 _LOGIN_ORIGIN = URL("https://login.ekz.ch").origin()
 _REDIRECTS = (301, 302, 303, 307, 308)
 _MAX_REDIRECTS = 10
+# Indirection so tests can drive the clock.
+_wall_clock = time.time
+_sleep = asyncio.sleep
 
 
 class EkzError(Exception):
@@ -56,6 +60,10 @@ class EkzAuthError(EkzError):
 
 class EkzTwoFactorError(EkzAuthError):
     """A second factor is required that we cannot provide."""
+
+
+class EkzInvalidTotpError(EkzAuthError):
+    """The authenticator secret is malformed or its code was rejected."""
 
 
 @dataclass(frozen=True)
@@ -113,7 +121,15 @@ class EkzClient:
         self._session = session
         self._username = username
         self._password = password
-        self._totp_secret = totp_secret or None
+        self._totp: TotpConfig | None = None
+        self._totp_invalid = False
+        if totp_secret:
+            try:
+                self._totp = parse_totp(totp_secret)
+            except ValueError:
+                self._totp_invalid = True  # reported on login, when it matters
+        # Keycloak rejects a code that was already used, so remember the last time step.
+        self._last_totp_counter: int | None = None
         self._base_url = base_url.rstrip("/")
         self._landing = f"{self._base_url}/nutzerdaten/"
         self._allowed_origins = {URL(self._base_url).origin(), _LOGIN_ORIGIN}
@@ -180,7 +196,14 @@ class EkzClient:
         )
 
         if "ensu_mobile_number_config" in url:
-            # myEKZ occasionally asks to add a mobile number; skip it.
+            # myEKZ asks to add a mobile number for SMS two-factor login. It used to
+            # offer "Später einrichten"; since 2026-12 the setup is mandatory and the
+            # page has no cancel button. Don't post an empty number to that form.
+            if not re.search(r'\bname="cancel"', page):
+                raise EkzTwoFactorError(
+                    "myEKZ requires two-factor setup; register an authenticator app"
+                    " and enter its secret"
+                )
             if not (action := _first_form_action(page, url)):
                 raise EkzConnectionError("Mobile number prompt without form")
             url, page = await self._post_form(
@@ -188,9 +211,11 @@ class EkzClient:
             )
         elif "login-actions/authenticate" in url:
             if otp_action := _form_action(page, "kc-otp-login-form", url):
-                if not self._totp_secret:
-                    raise EkzTwoFactorError("Authenticator code required but no TOTP secret set")
-                url, page = await self._post_form(otp_action, {"otp": totp(self._totp_secret)})
+                url, page = await self._post_form(otp_action, {"otp": await self._next_code()})
+                if _form_action(page, "kc-otp-login-form"):
+                    raise EkzInvalidTotpError(
+                        "Authenticator code rejected; check the secret and the clock"
+                    )
             elif _form_action(page, "kc-sms-code-login-form"):
                 raise EkzTwoFactorError("SMS second factor is not supported")
             elif _form_action(page, "kc-form-login"):
@@ -201,7 +226,26 @@ class EkzClient:
                 raise EkzMaintenanceError("myEKZ is offline for maintenance")
             if _form_action(page, "kc-form-login") or _form_action(page, "kc-otp-login-form"):
                 raise EkzAuthError("Login rejected")
+            if "ensu_mobile_number_config" in url or _form_action(page, "kc-sms-code-login-form"):
+                # The skip was offered but ignored: setup is still required.
+                raise EkzTwoFactorError("myEKZ requires two-factor setup")
             raise EkzConnectionError("Login ended on an unexpected page")
+
+    async def _next_code(self) -> str:
+        """Code for the current time step, waiting for the next step if this one was used."""
+        if self._totp_invalid:
+            raise EkzInvalidTotpError("Authenticator secret is invalid")
+        if self._totp is None:
+            raise EkzTwoFactorError("Authenticator code required but no TOTP secret set")
+        now = _wall_clock()
+        counter = self._totp.counter(now)
+        if self._last_totp_counter is not None and counter <= self._last_totp_counter:
+            counter = self._last_totp_counter + 1
+            wait = counter * self._totp.period - now + 1
+            _LOGGER.debug("Authenticator code already used, waiting %.0f s", wait)
+            await _sleep(wait)
+        self._last_totp_counter = counter
+        return self._totp.code(counter)
 
     async def _get_json(self, path: str) -> Any:
         """GET a portal-services endpoint, logging in again once if needed."""

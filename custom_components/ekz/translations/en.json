@@ -10,7 +10,7 @@
           "totp_secret": "Authenticator secret (TOTP)"
         },
         "data_description": {
-          "totp_secret": "Only if two-factor login with an authenticator app is enabled: the setup key shown under \"can't scan the QR code\"."
+          "totp_secret": "Only if two-factor login with an authenticator app is enabled: the setup key shown under \"can't scan the QR code\", or the otpauth:// link. Stored unencrypted in Home Assistant like the password, and included in backups."
         }
       },
       "installation": {
@@ -26,13 +26,18 @@
         "data": {
           "password": "Password",
           "totp_secret": "Authenticator secret (TOTP)"
+        },
+        "data_description": {
+          "totp_secret": "Only if two-factor login with an authenticator app is enabled: the setup key shown under \"can't scan the QR code\", or the otpauth:// link. Stored unencrypted in Home Assistant like the password, and included in backups."
         }
       }
     },
     "error": {
       "invalid_auth": "Invalid authentication",
       "cannot_connect": "Failed to connect",
-      "two_factor": "myEKZ asks for a second factor that can't be automated. Use an authenticator app (and enter its secret) or disable SMS two-factor login.",
+      "two_factor": "myEKZ requires a second factor. Register an authenticator app in myEKZ and enter its secret here. SMS can't be automated: if a mobile number is registered as a second factor, remove it in myEKZ.",
+      "invalid_totp": "This is not a valid authenticator secret. Paste the setup key (letters A–Z and digits 2–7) or the otpauth:// link.",
+      "totp_rejected": "myEKZ rejected the authenticator code. Check the secret and that the Home Assistant clock is correct.",
       "no_installations": "No electricity installation found for this account.",
       "unknown": "Unexpected error"
     },

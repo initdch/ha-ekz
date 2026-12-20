@@ -29,6 +29,32 @@ corrections.
 - A myEKZ **username and password**. Google/Apple/Facebook logins can't be automated; if you
   use one, set an EKZ password via "Passwort vergessen" on the login page.
 - Two-factor login: authenticator app (TOTP) works if you enter its secret; SMS does not.
+  Since December 2026 myEKZ blocks password logins until a second factor is registered. Once
+  one is, myEKZ currently doesn't ask for the code at login (observed 2026-12-20), so the
+  secret is optional; enter it anyway so the integration keeps working if EKZ starts asking.
+  - **Remove the SMS method again.** The forced setup offers SMS first; if a mobile number
+    stays registered as a second factor, myEKZ asks for an SMS code at every login, which
+    can't be automated (and sends you an SMS on every attempt). Keep only authenticator apps.
+  - In myEKZ, set up the authenticator and open "can't scan the QR code" to see the setup key.
+    Enter that key (or an `otpauth://` link) in the integration. Register only one
+    authenticator; if you want codes yourself too, store the same key in your password manager.
+  - Read [Security](#security) first: the key is stored unencrypted, like the password.
+  - Home Assistant's clock must be correct (NTP); codes are valid for 30 seconds.
+
+## Security
+**Disclaimer:** use at your own risk. With a TOTP secret configured, this integration holds
+everything needed to log in to your myEKZ account, so the second factor no longer protects
+against anyone who gets at your Home Assistant files or backups.
+
+- Password and TOTP secret are stored in Home Assistant's config entry storage
+  (`.storage/core.config_entries`). Home Assistant has no encrypted secret store for
+  integrations, so they are **unencrypted on disk** and **included in every backup**.
+- Keep backups encrypted (Settings → System → Backups) and keep the encryption key safe.
+- Limit who can reach Home Assistant's files (SSH/Samba add-ons, admin users).
+- The integration never logs the password, the secret or the codes, and does not expose them
+  as entities or in diagnostics.
+- What 2FA still protects against: a leaked or phished myEKZ password alone is not enough to
+  log in.
 
 ## Installation
 HACS → ⋮ → Custom repositories → add `https://github.com/initdch/ha-ekz` (type: Integration), install **EKZ**,

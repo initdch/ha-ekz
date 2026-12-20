@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from datetime import date
 
 import aiohttp
@@ -9,16 +10,19 @@ import pytest
 from aiohttp import web
 from aiohttp.test_utils import TestServer
 
+from custom_components import ekz
 from custom_components.ekz.api import (
     EkzAuthError,
     EkzClient,
     EkzConnectionError,
+    EkzInvalidTotpError,
     EkzMaintenanceError,
     EkzTwoFactorError,
 )
-from custom_components.ekz.parse import totp
+from custom_components.ekz.parse import parse_totp
 
 TOTP_SECRET = "JBSWY3DPEHPK3PXP"
+TOTP = parse_totp(TOTP_SECRET)
 
 LOGIN_FORM = (
     '<html><form id="kc-form-login" class="x" '
@@ -27,6 +31,21 @@ LOGIN_FORM = (
 )
 OTP_FORM = '<html><form id="kc-otp-login-form" action="/auth/otp?x=1&amp;y=2"></form></html>'
 SMS_FORM = '<html><form id="kc-sms-code-login-form" action="/auth/sms"></form></html>'
+MOBILE_URL = "/auth/realms/myEKZ/login-actions/required-action?execution=ensu_mobile_number_config"
+MOBILE_ACTION = "/auth/realms/myEKZ/login-actions/required-action?execution=ensu_mobile_number_config&amp;tab_id=t"
+# Old prompt (until 2026-12): could be postponed.
+MOBILE_SKIPPABLE = (
+    f'<html><form action="{MOBILE_ACTION}" method="post">'
+    '<input name="mobile_number"/>'
+    '<input type="submit" name="cancel" value="Später einrichten"/></form></html>'
+)
+# Current prompt: SMS two-factor setup without a cancel button.
+MOBILE_REQUIRED = (
+    "<html><h1>Zwei-Faktor-Authentifizierung</h1>"
+    f'<form id="kc-sms-code-login-form" action="{MOBILE_ACTION}" method="post">'
+    '<input type="tel" name="mobile_number"/>'
+    '<input name="phonenumber" type="submit" value="SMS-Code anfordern"/></form></html>'
+)
 
 
 class FakePortal:
@@ -44,6 +63,9 @@ class FakePortal:
         self.login_form = login_form
         self.login_response = login_response
         self.credential_posts = 0
+        self.used_codes: set[str] = set()
+        self.clock = time.time
+        self.mobile_posts = 0
         self.valid_sessions: set[str] = set()
         self.logins = 0
         self.api_calls: list[str] = []
@@ -52,6 +74,12 @@ class FakePortal:
         self.app.router.add_get("/auth/realms/myEKZ/protocol/openid-connect/auth", self.login_page)
         self.app.router.add_post("/auth/login-actions/authenticate", self.authenticate)
         self.app.router.add_post("/auth/otp", self.otp)
+        self.app.router.add_get(
+            "/auth/realms/myEKZ/login-actions/required-action", self.mobile_page
+        )
+        self.app.router.add_post(
+            "/auth/realms/myEKZ/login-actions/required-action", self.mobile_submit
+        )
         self.app.router.add_get("/api/portal-services/csrf/v1/token", self.csrf)
         self.app.router.add_get("/api/portal-services/{tail:.*}", self.api)
 
@@ -89,12 +117,32 @@ class FakePortal:
             return web.Response(text=OTP_FORM, content_type="text/html")
         if self.second_factor == "sms":
             return web.Response(text=SMS_FORM, content_type="text/html")
+        if self.second_factor and self.second_factor.startswith("mobile"):
+            raise web.HTTPFound(MOBILE_URL)
         raise self._grant()
+
+    def _mobile_html(self) -> str:
+        return MOBILE_REQUIRED if self.second_factor == "mobile_required" else MOBILE_SKIPPABLE
+
+    async def mobile_page(self, request):
+        return web.Response(text=self._mobile_html(), content_type="text/html")
+
+    async def mobile_submit(self, request):
+        form = await request.post()
+        self.mobile_posts += 1
+        if self.second_factor == "mobile_skippable" and "cancel" in form:
+            raise self._grant()
+        # "mobile_cancel_ignored" and "mobile_required": the prompt comes back.
+        return web.Response(text=self._mobile_html(), content_type="text/html")
 
     async def otp(self, request):
         form = await request.post()
-        if form["otp"] != totp(TOTP_SECRET):
+        # Like Keycloak: one step of clock drift either way, and no code twice.
+        now = TOTP.counter(self.clock())
+        valid = {TOTP.code(c) for c in (now - 1, now, now + 1)}
+        if form["otp"] not in valid or form["otp"] in self.used_codes:
             return web.Response(text=OTP_FORM, content_type="text/html")
+        self.used_codes.add(form["otp"])
         raise self._grant()
 
     async def csrf(self, request):
@@ -172,6 +220,74 @@ async def test_totp(portal):
     assert fake.logins == 1
 
 
+class FakeClock:
+    """Wall clock that only moves when the client sleeps."""
+
+    def __init__(self, now: float) -> None:
+        self.now = now
+        self.sleeps: list[float] = []
+
+    def __call__(self) -> float:
+        return self.now
+
+    async def sleep(self, seconds: float) -> None:
+        self.sleeps.append(seconds)
+        self.now += seconds
+
+
+@pytest.fixture
+def clock(monkeypatch):
+    fake = FakeClock(1_800_000_010.0)  # 10 s into a 30 s step
+    monkeypatch.setattr(ekz.api, "_wall_clock", fake)
+    monkeypatch.setattr(ekz.api, "_sleep", fake.sleep)
+    return fake
+
+
+async def test_totp_relogin_in_same_step_waits_for_next_code(portal, clock):
+    fake, session, base = await portal(second_factor="otp")
+    fake.clock = clock
+    client = EkzClient(session, "user", "pw", TOTP_SECRET, base_url=base)
+    await client.login()
+    fake.valid_sessions.clear()  # session expired right after the first login
+    await client.login()
+    assert fake.logins == 2
+    assert clock.sleeps == [21.0]  # to 1 s into the next step
+    assert len(fake.used_codes) == 2
+
+
+async def test_totp_relogin_in_later_step_does_not_wait(portal, clock):
+    fake, session, base = await portal(second_factor="otp")
+    fake.clock = clock
+    client = EkzClient(session, "user", "pw", TOTP_SECRET, base_url=base)
+    await client.login()
+    clock.now += 30
+    fake.valid_sessions.clear()
+    await client.login()
+    assert fake.logins == 2
+    assert clock.sleeps == []
+
+
+async def test_totp_otpauth_link(portal):
+    fake, session, base = await portal(second_factor="otp")
+    link = f"otpauth://totp/EKZ:user?secret={TOTP_SECRET}&issuer=EKZ"
+    await EkzClient(session, "user", "pw", link, base_url=base).login()
+    assert fake.logins == 1
+
+
+async def test_totp_wrong_secret_is_rejected(portal):
+    _, session, base = await portal(second_factor="otp")
+    client = EkzClient(session, "user", "pw", "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ", base_url=base)
+    with pytest.raises(EkzInvalidTotpError, match="rejected"):
+        await client.login()
+
+
+async def test_totp_malformed_secret(portal):
+    fake, session, base = await portal(second_factor="otp")
+    with pytest.raises(EkzInvalidTotpError, match="invalid"):
+        await EkzClient(session, "user", "pw", "not base32!", base_url=base).login()
+    assert fake.logins == 0
+
+
 async def test_totp_missing_secret(portal):
     _, session, base = await portal(second_factor="otp")
     with pytest.raises(EkzTwoFactorError):
@@ -182,6 +298,27 @@ async def test_sms_unsupported(portal):
     _, session, base = await portal(second_factor="sms")
     with pytest.raises(EkzTwoFactorError):
         await EkzClient(session, "user", "pw", base_url=base).login()
+
+
+async def test_mobile_prompt_skipped(portal):
+    fake, session, base = await portal(second_factor="mobile_skippable")
+    await EkzClient(session, "user", "pw", base_url=base).login()
+    assert fake.logins == 1
+    assert fake.mobile_posts == 1
+
+
+async def test_mobile_prompt_required_is_two_factor(portal):
+    fake, session, base = await portal(second_factor="mobile_required")
+    with pytest.raises(EkzTwoFactorError, match="requires two-factor setup"):
+        await EkzClient(session, "user", "pw", base_url=base).login()
+    assert fake.mobile_posts == 0  # no empty number posted to the SMS setup form
+
+
+async def test_mobile_prompt_cancel_ignored_is_two_factor(portal):
+    fake, session, base = await portal(second_factor="mobile_cancel_ignored")
+    with pytest.raises(EkzTwoFactorError):
+        await EkzClient(session, "user", "pw", base_url=base).login()
+    assert fake.mobile_posts == 1
 
 
 async def test_maintenance(portal):

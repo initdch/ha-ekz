@@ -29,7 +29,14 @@ from homeassistant.helpers.selector import (
     TextSelectorType,
 )
 
-from .api import EkzAuthError, EkzClient, EkzConnectionError, EkzTwoFactorError, Installation
+from .api import (
+    EkzAuthError,
+    EkzClient,
+    EkzConnectionError,
+    EkzInvalidTotpError,
+    EkzTwoFactorError,
+    Installation,
+)
 from .const import (
     CONF_EXTRA_RP,
     CONF_INSTALLATION_ID,
@@ -39,6 +46,7 @@ from .const import (
     CONF_WINTER_PRICE,
     DOMAIN,
 )
+from .parse import parse_totp
 from .tariffs import DEFAULT_PRODUCT, PRODUCT_CUSTOM, PRODUCTS
 
 _LOGGER = logging.getLogger(__name__)
@@ -62,6 +70,11 @@ class EkzConfigFlow(ConfigFlow, domain=DOMAIN):
         self._installations: list[Installation] = []
 
     async def _validate(self, data: Mapping[str, Any]) -> tuple[list[Installation], dict[str, str]]:
+        if secret := data.get(CONF_TOTP_SECRET):
+            try:
+                parse_totp(secret)
+            except ValueError:
+                return [], {CONF_TOTP_SECRET: "invalid_totp"}
         client = EkzClient(
             async_create_clientsession(self.hass),
             data[CONF_USERNAME],
@@ -71,6 +84,8 @@ class EkzConfigFlow(ConfigFlow, domain=DOMAIN):
         try:
             await client.login()
             return await client.get_installations(), {}
+        except EkzInvalidTotpError:
+            return [], {"base": "totp_rejected"}
         except EkzTwoFactorError:
             return [], {"base": "two_factor"}
         except EkzAuthError:

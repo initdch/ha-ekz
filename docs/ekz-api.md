@@ -7,8 +7,21 @@ Unofficial; reverse-engineered from the web GUI and https://github.com/mensi/ekz
   (`login.ekz.ch/auth/realms/myEKZ`). Without the HTML Accept header you get a JSON 401.
 - POST `username`, `password`, `credentialId=""` to the action of `form#kc-form-login`.
   Success = redirect chain ends back at `https://my.ekz.ch/nutzerdaten/`.
-- Possible interstitials: `ensu_mobile_number_config` (skip with `cancel=Später einrichten`),
-  `form#kc-otp-login-form` (TOTP, field `otp`), `form#kc-sms-code-login-form` (SMS, not automatable).
+- Possible interstitials: `ensu_mobile_number_config` (Keycloak required action, in the `execution`
+  query parameter). Until 2026-12 it could be skipped with `cancel=Später einrichten`. Since
+  2026-12-18 it is mandatory for password logins: a "Zwei-Faktor-Authentifizierung" page with
+  `form#kc-sms-code-login-form`, field `mobile_number`, button "SMS-Code anfordern", no cancel.
+  Navigating away does not help: no `KEYCLOAK_IDENTITY` cookie is set and the API returns 401.
+  After registering an authenticator app (TOTP, SHA1/6/30) the prompt is gone, and a fresh
+  password login went straight to the portal without asking for a code (2026-12-20).
+  While an SMS second factor (mobile number) was also registered, every login stopped at an SMS
+  code page instead (`form#kc-sms-code-login-form` with `code`, `resend`, `enable-default`,
+  `enable-sms-2fa`; no way to switch to TOTP) and an SMS was sent. Removing SMS fixed it.
+  The client raises a two-factor error there (reauth in HA) instead of posting the form.
+  Further interstitials: `form#kc-otp-login-form` (TOTP, field `otp`; a wrong or reused code
+  shows the same form again, so the client never sends a time step twice and waits for the
+  next one instead),
+  `form#kc-sms-code-login-form` (SMS, not automatable).
 - Session = server-side `JSESSIONID` cookie. Logout: `POST /logout` with `_csrf`.
 
 ## API (`https://my.ekz.ch/api/portal-services/`)

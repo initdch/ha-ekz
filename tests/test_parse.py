@@ -1,6 +1,9 @@
 """Tests for payload parsing."""
 
+import base64
 from datetime import UTC, date, datetime
+
+import pytest
 
 from custom_components.ekz.const import EKZ_TZ
 from custom_components.ekz.parse import (
@@ -9,6 +12,7 @@ from custom_components.ekz.parse import (
     last_complete_day,
     parse_quarter_hours,
     parse_timestamp,
+    parse_totp,
     totp,
 )
 
@@ -65,3 +69,42 @@ def test_totp_rfc6238_vector():
     secret = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"
     assert totp(secret, datetime.fromtimestamp(59, UTC), digits=8) == "94287082"
     assert totp(secret.lower(), datetime.fromtimestamp(1111111109, UTC), digits=8) == "07081804"
+
+
+def test_totp_rfc6238_sha256_via_otpauth_link():
+    # RFC 6238 SHA256 seed (32 ASCII bytes), T=59 -> 46119246
+    secret = base64.b32encode(b"12345678901234567890123456789012").decode().rstrip("=")
+    link = f"otpauth://totp/EKZ:me?secret={secret}&algorithm=SHA256&digits=8&period=30"
+    cfg = parse_totp(link)
+    assert (cfg.algorithm, cfg.digits, cfg.period) == ("SHA256", 8, 30)
+    assert totp(cfg, datetime.fromtimestamp(59, UTC)) == "46119246"
+
+
+def test_parse_totp_accepts_formatted_key():
+    plain = parse_totp("GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ")
+    assert parse_totp("  gezd gnbv-gy3t qojq gezd gnbv gy3t qojq== ") == plain
+    assert (plain.digits, plain.period, plain.algorithm) == (6, 30, "SHA1")
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "",
+        "not base32!",
+        "ABC",  # impossible base32 length
+        "JBSWY3DP",  # 5 bytes: truncated copy
+        "otpauth://hotp/EKZ?secret=JBSWY3DPEHPK3PXP&counter=1",
+        "otpauth://totp/EKZ?secret=JBSWY3DPEHPK3PXP&algorithm=MD5",
+        "otpauth://totp/EKZ?secret=JBSWY3DPEHPK3PXP&digits=4",
+        "otpauth://totp/EKZ?secret=JBSWY3DPEHPK3PXP&period=x",
+        "otpauth://totp/EKZ?issuer=EKZ",
+    ],
+)
+def test_parse_totp_rejects(value):
+    with pytest.raises(ValueError) as err:
+        parse_totp(value)
+    assert "JBSWY3DP" not in str(err.value)
+
+
+def test_totp_config_repr_hides_key():
+    assert "key" not in repr(parse_totp("JBSWY3DPEHPK3PXP"))

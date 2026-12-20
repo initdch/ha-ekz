@@ -10,7 +10,7 @@
           "totp_secret": "Authenticator-Schlüssel (TOTP)"
         },
         "data_description": {
-          "totp_secret": "Nur bei aktivierter Zwei-Faktor-Anmeldung per Authenticator-App: der Einrichtungsschlüssel unter «QR-Code kann nicht gescannt werden»."
+          "totp_secret": "Nur bei aktivierter Zwei-Faktor-Anmeldung per Authenticator-App: der Einrichtungsschlüssel unter «QR-Code kann nicht gescannt werden» oder der otpauth://-Link. Wird wie das Passwort unverschlüsselt in Home Assistant gespeichert und ist in Backups enthalten."
         }
       },
       "installation": {
@@ -26,13 +26,18 @@
         "data": {
           "password": "Passwort",
           "totp_secret": "Authenticator-Schlüssel (TOTP)"
+        },
+        "data_description": {
+          "totp_secret": "Nur bei aktivierter Zwei-Faktor-Anmeldung per Authenticator-App: der Einrichtungsschlüssel unter «QR-Code kann nicht gescannt werden» oder der otpauth://-Link. Wird wie das Passwort unverschlüsselt in Home Assistant gespeichert und ist in Backups enthalten."
         }
       }
     },
     "error": {
       "invalid_auth": "Ungültige Anmeldedaten",
       "cannot_connect": "Verbindung fehlgeschlagen",
-      "two_factor": "myEKZ verlangt einen zweiten Faktor, der nicht automatisierbar ist. Verwende eine Authenticator-App (und gib deren Schlüssel ein) oder deaktiviere die SMS-Zwei-Faktor-Anmeldung.",
+      "two_factor": "myEKZ verlangt einen zweiten Faktor. Richte in myEKZ eine Authenticator-App ein und gib hier deren Schlüssel ein. SMS ist nicht automatisierbar: Ist eine Mobilnummer als zweiter Faktor hinterlegt, entferne sie in myEKZ.",
+      "invalid_totp": "Das ist kein gültiger Authenticator-Schlüssel. Füge den Einrichtungsschlüssel (Buchstaben A–Z und Ziffern 2–7) oder den otpauth://-Link ein.",
+      "totp_rejected": "myEKZ hat den Authenticator-Code abgelehnt. Prüfe den Schlüssel und ob die Uhrzeit von Home Assistant stimmt.",
       "no_installations": "Für dieses Konto wurde keine Stromanlage gefunden.",
       "unknown": "Unerwarteter Fehler"
     },

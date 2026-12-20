@@ -14,6 +14,7 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry
 from custom_components.ekz.api import (
     EkzAuthError,
     EkzConnectionError,
+    EkzInvalidTotpError,
     EkzTwoFactorError,
     Installation,
 )
@@ -67,6 +68,7 @@ async def test_full_flow(hass: HomeAssistant, client):
     [
         (EkzAuthError, "invalid_auth"),
         (EkzTwoFactorError, "two_factor"),
+        (EkzInvalidTotpError, "totp_rejected"),
         (EkzConnectionError, "cannot_connect"),
         (RuntimeError, "unknown"),
     ],
@@ -81,9 +83,19 @@ async def test_errors_then_recover(hass: HomeAssistant, client, exc, error):
 
     client.login.side_effect = None
     result = await hass.config_entries.flow.async_configure(
-        result["flow_id"], {CONF_USERNAME: "u", CONF_PASSWORD: "p", CONF_TOTP_SECRET: "ABC"}
+        result["flow_id"],
+        {CONF_USERNAME: "u", CONF_PASSWORD: "p", CONF_TOTP_SECRET: "JBSWY3DPEHPK3PXP"},
     )
     assert result["step_id"] == "installation"
+
+
+async def test_malformed_totp_secret(hass: HomeAssistant, client):
+    result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": SOURCE_USER})
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_USERNAME: "u", CONF_PASSWORD: "p", CONF_TOTP_SECRET: "ABC"}
+    )
+    assert result["errors"] == {CONF_TOTP_SECRET: "invalid_totp"}
+    client.login.assert_not_called()
 
 
 async def test_already_configured(hass: HomeAssistant, client):
@@ -117,11 +129,12 @@ async def test_reauth(hass: HomeAssistant, client):
 
     client.login.side_effect = None
     result = await hass.config_entries.flow.async_configure(
-        result["flow_id"], {CONF_PASSWORD: "new"}
+        result["flow_id"], {CONF_PASSWORD: "new", CONF_TOTP_SECRET: "JBSWY3DPEHPK3PXP"}
     )
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "reauth_successful"
     assert entry.data[CONF_PASSWORD] == "new"
+    assert entry.data[CONF_TOTP_SECRET] == "JBSWY3DPEHPK3PXP"
 
 
 async def test_options_flow(hass: HomeAssistant):
