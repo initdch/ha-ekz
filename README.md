@@ -125,6 +125,6 @@ They write/print only consumption data, never credentials or cookies.
    ```bash
    v=0.3.0
    git tag "v$v" && git push origin "v$v"
-   awk -v v="$v" '$0 ~ "^## \\[" v "\\]" {f=1; next} /^## \[/ {f=0} f' CHANGELOG.md \
+   awk -v v="$v" '$0 ~ "^## \\[" v "\\]" {f=1; next} /^## \[|^\[.*\]: / {f=0} f' CHANGELOG.md \
      | gh release create "v$v" --title "v$v" --verify-tag --notes-file -
    ```
