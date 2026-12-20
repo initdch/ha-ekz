@@ -3,9 +3,20 @@
 Imports the 15-minute smart meter data from the [myEKZ portal](https://my.ekz.ch) into
 Home Assistant's long-term statistics, so it shows up in the **Energy dashboard**.
 
-Unofficial, not affiliated with EKZ. Licensed under Apache-2.0. EKZ has no public API; this uses the same JSON endpoints
-as the myEKZ web app (see [docs/ekz-api.md](docs/ekz-api.md)). Login flow based on
+**Unofficial community project, not affiliated with EKZ** (see [Disclaimer](#disclaimer)).
+Licensed under Apache-2.0. EKZ has no public API; this uses the same JSON endpoints as the
+myEKZ web app (see [docs/ekz-api.md](docs/ekz-api.md)). Login flow based on
 [ekzexport](https://github.com/mensi/ekzexport).
+
+## Disclaimer
+This is an unofficial community project. It is not affiliated with, endorsed by or supported
+by EKZ (Elektrizitätswerke des Kantons Zürich). "EKZ" and "myEKZ" are names and trademarks of
+their respective owner and are used here only to describe what this integration connects to.
+
+It relies on undocumented myEKZ portal endpoints that can change or stop working at any time.
+Use at your own risk; the software comes without warranty (see [LICENSE](LICENSE)). Please
+don't contact EKZ support about this integration; open an issue here instead. For how your
+credentials are stored, see [Security](#security).
 
 ## What you get
 - External statistic `ekz:consumption_<installation>` (kWh, hourly): the 15-minute values
@@ -42,9 +53,9 @@ corrections.
   - Home Assistant's clock must be correct (NTP); codes are valid for 30 seconds.
 
 ## Security
-**Disclaimer:** use at your own risk. With a TOTP secret configured, this integration holds
-everything needed to log in to your myEKZ account, so the second factor no longer protects
-against anyone who gets at your Home Assistant files or backups.
+With a TOTP secret configured, this integration holds everything needed to log in to your
+myEKZ account, so the second factor no longer protects against anyone who gets at your
+Home Assistant files or backups.
 
 - Password and TOTP secret are stored in Home Assistant's config entry storage
   (`.storage/core.config_entries`). Home Assistant has no encrypted secret store for
