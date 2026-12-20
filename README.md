@@ -116,3 +116,15 @@ uv venv -p 3.14 .venv && uv pip install -p .venv pytest-homeassistant-custom-com
 `scripts/probe.py` and `scripts/live_check.py` talk to the real portal; pass credentials via
 environment (`EKZ_USERNAME`, `EKZ_PASSWORD`, optional `EKZ_TOTP`), e.g. with `op run`.
 They write/print only consumption data, never credentials or cookies.
+
+### Releasing
+1. Move the `[Unreleased]` entries in [CHANGELOG.md](CHANGELOG.md) under a new version heading
+   with today's date, and update the compare links at the bottom.
+2. Set the same `version` in `custom_components/ekz/manifest.json`, commit and push to `main`.
+3. Tag and publish the release with that changelog section as notes:
+   ```bash
+   v=0.3.0
+   git tag "v$v" && git push origin "v$v"
+   awk -v v="$v" '$0 ~ "^## \\[" v "\\]" {f=1; next} /^## \[/ {f=0} f' CHANGELOG.md \
+     | gh release create "v$v" --title "v$v" --verify-tag --notes-file -
+   ```
